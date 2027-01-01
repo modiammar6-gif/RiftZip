@@ -1,0 +1,42 @@
+name: Build RiftZip preview
+on:
+  push:
+    paths: ['.github/workflows/preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Export Windows and Android
+        run: |
+          set -eu
+          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable
+          curl -fsSL --retry 3 "${base}_linux.x86_64.zip" -o /tmp/editor.zip
+          curl -fsSL --retry 3 "${base}_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/editor.zip -d /tmp
+          editor=/tmp/Godot_v4.7.2-stable_linux.x86_64
+          mkdir -p ~/.local/share/godot/export_templates /tmp/out
+          unzip -q /tmp/templates.zip templates/android_debug.apk templates/windows_release_x86_64.exe -d /tmp
+          mv /tmp/templates ~/.local/share/godot/export_templates/4.7.2.stable
+          "$editor" --headless --editor --quit
+          settings=~/.config/godot/editor_settings-4.7.tres
+          sed -i '/export\/android/d' "$settings"
+          printf '\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' "$JAVA_HOME_17_X64" "$ANDROID_HOME" >> "$settings"
+          "$editor" --headless --export-release Windows /tmp/out/RiftZip.exe
+          "$editor" --headless --export-debug Android /tmp/game.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -alias androiddebugkey -keyalg RSA -validity 9999 -dname CN=Android
+          "$signer" sign --ks /tmp/debug.keystore --ks-pass pass:android --out /tmp/out/RiftZip.apk /tmp/game.apk
+          "$signer" verify /tmp/out/RiftZip.apk
+          cd /tmp/out
+          sha256sum RiftZip.exe RiftZip.apk > SHA256SUMS
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0 /tmp/out/{RiftZip.exe,RiftZip.apk,SHA256SUMS} --target "$GITHUB_SHA" --title 'RiftZip v0.1.0' --notes 'Seven-player solo and trusted LAN matches on two maps. Download RiftZip.exe for Windows x64 or RiftZip.apk for Android. Preview builds are untested on devices. Windows is unsigned. Android is debug signed and may require uninstalling an earlier build. See PLAY.md for controls.'
