@@ -1,0 +1,71 @@
+name: RiftZip native 0.2
+on:
+  push:
+    branches: [custom]
+    paths: ['.github/workflows/native.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare tools
+        run: |
+          set -eo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-dejavu-core python3-pil python3-cairosvg libsdl2-dev libgl-dev
+          cd /tmp
+          for archive in SDL2-2.32.10 SDL2-devel-2.32.10-mingw; do
+            curl -fsSL --retry 3 "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/$archive.tar.gz" | tar xz
+          done
+          curl -fsSL --retry 3 https://codeload.github.com/g-truc/glm/tar.gz/refs/tags/1.0.1 | tar xz
+          curl -fsSL --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz | tar xJ
+          echo /tmp/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64/bin >> "$GITHUB_PATH"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Test and compile
+        run: |
+          export SDL=/tmp/SDL2-2.32.10 GLM=/tmp/glm-1.0.1 OUT=/tmp/out WORK=/tmp/ap
+          export BT="$ANDROID_HOME/build-tools/35.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH=/usr/bin:$PATH
+          mkdir -p "$OUT"
+          python3 font.py
+          g++ -std=c++17 -DTESTING -I"$GLM" -I"$SDL/include" -O2 main.cpp -lSDL2 -lGL -o /tmp/r
+          /tmp/r test
+          bash windows.sh
+          bash android.sh
+          cp NOTICES.txt "$OUT/"
+          cd "$OUT"
+          sha256sum RiftZip.exe RiftZip.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RiftZip
+          path: |
+            /tmp/out/RiftZip.exe
+            /tmp/out/RiftZip.apk
+            /tmp/out/SHA256SUMS
+            /tmp/out/NOTICES.txt
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RiftZip
+      - name: Publish RiftZip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create v0.2.0 RiftZip.exe RiftZip.apk SHA256SUMS NOTICES.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title 'RiftZip 0.2.0 | The big bite' --notes 'First-person C++ rebuild. Play solo or on trusted LANs with seven zipper spheres, two maps and a new animated bite. WASD and mouse to move and look, E to interact, Q to jam. On touchscreens drag left to move, right to turn. A newer stable GitHub release triggers a mandatory update screen. Preview builds are unsigned on Windows and debug signed on Android. Android installs separately from v0.1.0. No device testing yet.'
